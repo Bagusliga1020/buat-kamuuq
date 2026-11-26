@@ -1,0 +1,1378 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulasi Partikel 3D Kosmik — Kontrol Gestur Tangan</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Space Grotesk & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Three.js (Versi Stabil r128) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <!-- MediaPipe Hands (Versi Stabil) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #04040a;
+      font-family: 'Inter', sans-serif;
+      color: #f1f5f9;
+    }
+
+    h1, h2, h3, .font-display {
+      font-family: 'Space Grotesk', sans-serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+
+    /* Efek Glassmorphism Futuristik */
+    .glass-panel {
+      background: rgba(10, 12, 24, 0.68);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    /* Item Legenda Gestur di Pojok Kiri Atas */
+    .gesture-guide-item {
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .gesture-guide-item.active {
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.24), rgba(236, 72, 153, 0.2));
+      border-color: rgba(251, 191, 36, 0.85);
+      box-shadow: 0 0 14px rgba(245, 158, 11, 0.25);
+      transform: translateX(3px);
+    }
+
+    /* Animasi denyut indikator status */
+    @keyframes pulseGlow {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .status-dot {
+      animation: pulseGlow 2s infinite ease-in-out;
+    }
+
+    /* Mirror untuk video webcam */
+    .mirror-view {
+      transform: scaleX(-1);
+    }
+
+    /* Animasi kilau progress bar */
+    @keyframes shimmerBar {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .loading-bar-fill {
+      background: linear-gradient(90deg, #f59e0b, #ec4899, #38bdf8, #f59e0b);
+      background-size: 200% 100%;
+      animation: shimmerBar 2s linear infinite;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Container Utama Canvas 3D Three.js -->
+  <div id="canvas-container"></div>
+
+  <!-- ==========================================================================
+       1. LAYAR AWAL LOADING BAR LANGSUNG
+       ========================================================================== -->
+  <div id="loading-screen" class="fixed inset-0 z-50 flex items-center justify-center bg-[#04040a] transition-opacity duration-700">
+    <div class="w-full max-w-sm px-6 space-y-4 text-center">
+      <div class="space-y-1">
+        <div id="loading-step-label" class="text-[10px] font-mono uppercase tracking-[0.25em] text-amber-400">
+          INISIALISASI
+        </div>
+        <h1 class="font-display text-xl sm:text-2xl font-bold text-white tracking-tight">
+          Kosmos Partikel 3D
+        </h1>
+        <p id="loading-status-text" class="text-xs text-slate-400">
+          Menyiapkan ruang angkasa &amp; sistem pelacak gestur...
+        </p>
+      </div>
+
+      <!-- Progress Bar -->
+      <div class="w-full h-2 bg-white/10 rounded-full overflow-hidden p-0.5 border border-white/10">
+        <div id="loading-progress-bar" class="h-full w-[5%] rounded-full loading-bar-fill transition-all duration-300"></div>
+      </div>
+
+      <div class="flex justify-between items-center text-[11px] font-mono text-slate-400">
+        <span>20.000 PARTIKEL</span>
+        <span id="loading-percent-text" class="text-amber-300 font-semibold">5%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       2. HUD POJOK KIRI ATAS: STATUS BENTUK AKTIF & LEGENDA GESTUR JARI
+       ========================================================================== -->
+  <div id="hud-top-left" class="fixed top-4 left-4 z-20 pointer-events-none transition-opacity duration-700 opacity-0 max-w-[305px] sm:max-w-[330px]">
+    <div class="glass-panel rounded-2xl p-3.5 sm:p-4 pointer-events-auto transition-all duration-300">
+      <!-- Status Gestur & Bentuk Aktif Besar + Tombol Hide/Show Instruksi -->
+      <div class="flex items-start gap-3">
+        <div id="mode-indicator-dot" class="w-3 h-3 mt-1.5 rounded-full bg-amber-400 shadow-[0_0_14px_#fbbf24] status-dot shrink-0"></div>
+        <div class="min-w-0 flex-1">
+          <div id="gesture-badge-text" class="text-[10px] uppercase tracking-widest text-amber-300 font-semibold truncate">
+            GESTUR: STANDBY
+          </div>
+          <div id="mode-status-text" class="font-display text-sm sm:text-base font-bold text-white tracking-wide truncate mt-0.5">
+            BENTUK: PLANET SATURNUS
+          </div>
+          <div id="mode-sub-text" class="text-[11px] text-slate-300/80 leading-snug mt-0.5">
+            Tunjukkan gestur jari ke kamera untuk mengubah bentuk
+          </div>
+        </div>
+        <button id="toggle-guide-btn" type="button" title="Sembunyikan / Tampilkan Panduan Gestur" class="shrink-0 ml-1 p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer flex items-center gap-1 text-[10px] font-medium">
+          <svg id="toggle-guide-icon" class="w-3.5 h-3.5 transition-transform duration-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
+          </svg>
+          <span id="toggle-guide-label">Hide</span>
+        </button>
+      </div>
+
+      <!-- Konten Panduan Gestur yang Bisa Di-Hide -->
+      <div id="gesture-guide-collapsible" class="mt-3 space-y-3 transition-all duration-300">
+        <!-- Garis Pemisah -->
+        <div class="border-t border-white/10"></div>
+
+        <!-- Legenda Pemetaan Gestur Jari -> Bentuk 3D -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">Gestur Jari &rarr; Bentuk 3D</span>
+            <span class="text-[9px] text-cyan-300/80 font-mono">REAL-TIME</span>
+          </div>
+
+          <div id="gesture-guide-list" class="space-y-1 text-[11px]">
+            <div data-guide-shape="saturn" class="gesture-guide-item active flex items-center justify-between rounded-lg px-2.5 py-1.5 cursor-pointer">
+              <span class="flex items-center gap-2 text-slate-200">
+                <span class="text-sm leading-none w-5 text-center">🖐️</span>
+                <strong class="font-medium text-amber-200">5 Jari Terbuka</strong>
+              </span>
+              <span class="text-slate-300 font-medium">Planet Saturnus</span>
+            </div>
+
+            <div data-guide-shape="love" class="gesture-guide-item flex items-center justify-between rounded-lg px-2.5 py-1.5 cursor-pointer">
+              <span class="flex items-center gap-2 text-slate-200">
+                <span class="text-sm leading-none w-5 text-center">🤘</span>
+                <strong class="font-medium text-pink-300">Metal / Saranghaeyo</strong>
+              </span>
+              <span class="text-slate-300 font-medium">Love 3D Kosmik</span>
+            </div>
+
+            <div data-guide-shape="galaxy" class="gesture-guide-item flex items-center justify-between rounded-lg px-2.5 py-1.5 cursor-pointer">
+              <span class="flex items-center gap-2 text-slate-200">
+                <span class="text-sm leading-none w-5 text-center">☝️</span>
+                <strong class="font-medium text-cyan-200">1 Jari (Telunjuk)</strong>
+              </span>
+              <span class="text-slate-300 font-medium">Galaksi Bima Sakti</span>
+            </div>
+
+            <div data-guide-shape="lotus" class="gesture-guide-item flex items-center justify-between rounded-lg px-2.5 py-1.5 cursor-pointer">
+              <span class="flex items-center gap-2 text-slate-200">
+                <span class="text-sm leading-none w-5 text-center">✌️</span>
+                <strong class="font-medium text-rose-200">2 Jari (Peace)</strong>
+              </span>
+              <span class="text-slate-300 font-medium">Bunga Teratai</span>
+            </div>
+
+            <div data-guide-shape="dna" class="gesture-guide-item flex items-center justify-between rounded-lg px-2.5 py-1.5 cursor-pointer">
+              <span class="flex items-center gap-2 text-slate-200">
+                <span class="text-sm leading-none w-5 text-center">🤟</span>
+                <strong class="font-medium text-emerald-200">3 Jari Terbuka</strong>
+              </span>
+              <span class="text-slate-300 font-medium">DNA Double Helix</span>
+            </div>
+
+            <div data-guide-shape="torus" class="gesture-guide-item flex items-center justify-between rounded-lg px-2.5 py-1.5 cursor-pointer">
+              <span class="flex items-center gap-2 text-slate-200">
+                <span class="text-sm leading-none w-5 text-center">🖖</span>
+                <strong class="font-medium text-violet-200">4 Jari Terbuka</strong>
+              </span>
+              <span class="text-slate-300 font-medium">Simpul Kosmik 3D</span>
+            </div>
+
+            <div data-guide-shape="supernova" class="gesture-guide-item flex items-center justify-between rounded-lg px-2.5 py-1.5 cursor-pointer">
+              <span class="flex items-center gap-2 text-slate-200">
+                <span class="text-sm leading-none w-5 text-center">✊</span>
+                <strong class="font-medium text-orange-300">Mengepal (0 Jari)</strong>
+              </span>
+              <span class="text-slate-300 font-medium">Inti Supernova</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tips Rotasi -->
+        <div class="rounded-xl bg-white/[0.04] border border-white/10 px-2.5 py-2 text-[10px] text-slate-300/90 flex items-center gap-2">
+          <span class="text-sm leading-none">🔄</span>
+          <span>Gerakkan telapak tangan ke atas, bawah, kiri, atau kanan untuk memutar objek 3D.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       3. NOTIFIKASI TOAST (ERROR KAMERA / INFO)
+       ========================================================================== -->
+  <div id="toast-container" class="fixed top-4 right-4 z-30 flex flex-col gap-2 max-w-xs pointer-events-none"></div>
+
+  <!-- ==========================================================================
+       4. PREVIEW WEBCAM POJOK KANAN BAWAH + HAND SKELETON
+       ========================================================================== -->
+  <div id="webcam-wrapper" class="fixed bottom-4 right-4 z-20 transition-opacity duration-700 opacity-0">
+    <div class="glass-panel rounded-2xl p-2 shadow-2xl">
+      <div class="relative w-44 h-32 sm:w-52 sm:h-40 rounded-xl overflow-hidden bg-slate-950 border border-white/10">
+        <!-- Video Webcam Asli (Disembunyikan, digambar ke canvas agar skeleton sinkron) -->
+        <video id="webcam-video" class="hidden" playsinline muted></video>
+        <!-- Canvas Preview Mirror + Kerangka Tangan -->
+        <canvas id="webcam-canvas" class="w-full h-full object-cover mirror-view"></canvas>
+
+        <!-- Badge Status Kamera -->
+        <div class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-md border border-white/10 flex items-center gap-1.5">
+          <span id="cam-status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span id="cam-status-label" class="text-[9px] font-mono uppercase tracking-wider text-slate-200">PELACAK AKTIF</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       5. SCRIPT UTAMA: THREE.JS (20.000 PARTIKEL) + MEDIAPIPE HANDS
+       ========================================================================== -->
+  <script>
+    // =========================================================================
+    // KONFIGURASI GLOBAL & STATE APLIKASI
+    // =========================================================================
+    const PARTICLE_COUNT = 20000;
+    const STAR_COUNT = 2600;
+
+    // Definisi metadata setiap bentuk 3D
+    const SHAPE_CONFIGS = {
+      saturn: {
+        label: 'PLANET SATURNUS',
+        gestureBadge: '🖐️ 5 JARI TERBUKA',
+        subText: '8.000 partikel inti emas & 12.000 partikel cincin Cassini',
+        dotColor: '#fbbf24',
+        autoSpinSpeed: 0.0028
+      },
+      love: {
+        label: 'LOVE 3D KOSMIK',
+        gestureBadge: '🤘 METAL / SARANGHAEYO',
+        subText: 'Jantung kosmik 3D berdenyut dengan kilau ruby & emas',
+        dotColor: '#f43f5e',
+        autoSpinSpeed: 0.0032
+      },
+      galaxy: {
+        label: 'GALAKSI BIMA SAKTI',
+        gestureBadge: '☝️ 1 JARI (TELUNJUK)',
+        subText: 'Struktur batang inti galaksi & 4 lengan spiral Bima Sakti',
+        dotColor: '#38bdf8',
+        autoSpinSpeed: 0.0038
+      },
+      lotus: {
+        label: 'BUNGA TERATAI KOSMIK',
+        gestureBadge: '✌️ 2 JARI (PEACE)',
+        subText: 'Kelopak cahaya berlapis yang mekar harmonis di ruang angkasa',
+        dotColor: '#fb7185',
+        autoSpinSpeed: 0.0025
+      },
+      dna: {
+        label: 'DNA DOUBLE HELIX',
+        gestureBadge: '🤟 3 JARI TERBUKA',
+        subText: 'Untai ganda heliks kehidupan dengan jembatan pasangan basa',
+        dotColor: '#34d399',
+        autoSpinSpeed: 0.0042
+      },
+      torus: {
+        label: 'SIMPUL KOSMIK 3D',
+        gestureBadge: '🖖 4 JARI TERBUKA',
+        subText: 'Geometri Torus Knot (3,4) dengan aliran energi plasma',
+        dotColor: '#a78bfa',
+        autoSpinSpeed: 0.0035
+      },
+      supernova: {
+        label: 'INTI SUPERNOVA',
+        gestureBadge: '✊ MENGEPAL (0 JARI)',
+        subText: 'Singularitas gravitasi memadat — buka tangan untuk ledakan!',
+        dotColor: '#fb923c',
+        autoSpinSpeed: 0.0085
+      }
+    };
+
+    const appState = {
+      currentShape: 'saturn',
+      previousShape: 'saturn',
+      candidateShape: 'saturn',
+      candidateFrames: 0,
+      morphProgress: 1.0,
+      explosionEnergy: 0.0,
+      handDetected: false,
+      cameraAvailable: false,
+      isGuideHidden: false,
+
+      // Rotasi target & aktual (halus menggunakan lerp)
+      targetRotX: 0.34,
+      targetRotY: 0.0,
+      currentRotX: 0.34,
+      currentRotY: 0.0,
+      autoSpinAngle: 0.0,
+
+      // Kontrol cadangan drag mouse/sentuh
+      isDragging: false,
+      prevPointerX: 0,
+      prevPointerY: 0
+    };
+
+    // Variabel Three.js
+    let scene, camera, renderer;
+    let particleSystem, particleGeometry, particleMaterial;
+    let starSystem;
+
+    // Buffer posisi & warna untuk transisi morphing mulus
+    const shapeDatasets = {};
+    let sourcePositions = new Float32Array(PARTICLE_COUNT * 3);
+    let sourceColors = new Float32Array(PARTICLE_COUNT * 3);
+    let targetPositions = new Float32Array(PARTICLE_COUNT * 3);
+    let targetColors = new Float32Array(PARTICLE_COUNT * 3);
+    let currentPositions = new Float32Array(PARTICLE_COUNT * 3);
+    let currentColors = new Float32Array(PARTICLE_COUNT * 3);
+    let explosionDirs = new Float32Array(PARTICLE_COUNT * 3);
+
+    // =========================================================================
+    // UTILITAS UI & LOADING
+    // =========================================================================
+    function setLoadingProgress(percent, stepText, statusText) {
+      const bar = document.getElementById('loading-progress-bar');
+      const pct = document.getElementById('loading-percent-text');
+      const step = document.getElementById('loading-step-label');
+      const status = document.getElementById('loading-status-text');
+
+      if (bar) bar.style.width = `${percent}%`;
+      if (pct) pct.textContent = `${percent}%`;
+      if (step && stepText) step.textContent = stepText;
+      if (status && statusText) status.textContent = statusText;
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const toast = document.createElement('div');
+      const borderColor = type === 'warn' ? 'border-amber-400/50' : 'border-cyan-400/40';
+      const icon = type === 'warn' ? '⚠️' : '✨';
+
+      toast.className = `glass-panel ${borderColor} rounded-xl px-3.5 py-2.5 text-xs text-slate-100 shadow-lg flex items-start gap-2.5 transition-all duration-300 opacity-0 translate-y-2 pointer-events-auto`;
+      toast.innerHTML = `<span class="text-sm leading-none mt-0.5">${icon}</span><span class="leading-relaxed">${message}</span>`;
+
+      container.appendChild(toast);
+      requestAnimationFrame(() => {
+        toast.classList.remove('opacity-0', 'translate-y-2');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => toast.remove(), 350);
+      }, 5000);
+    }
+
+    // Inisialisasi tombol Hide/Show panduan gestur di pojok kiri atas
+    function initGuideToggle() {
+      const toggleBtn = document.getElementById('toggle-guide-btn');
+      const collapsible = document.getElementById('gesture-guide-collapsible');
+      const icon = document.getElementById('toggle-guide-icon');
+      const label = document.getElementById('toggle-guide-label');
+
+      if (!toggleBtn || !collapsible) return;
+
+      toggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        appState.isGuideHidden = !appState.isGuideHidden;
+
+        if (appState.isGuideHidden) {
+          collapsible.classList.add('hidden');
+          if (icon) icon.style.transform = 'rotate(180deg)';
+          if (label) label.textContent = 'Show';
+        } else {
+          collapsible.classList.remove('hidden');
+          if (icon) icon.style.transform = 'rotate(0deg)';
+          if (label) label.textContent = 'Hide';
+        }
+      });
+
+      // Klik langsung pada item legenda juga bisa mengubah bentuk untuk pengujian cepat
+      document.querySelectorAll('[data-guide-shape]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const shapeKey = el.getAttribute('data-guide-shape');
+          if (shapeKey) {
+            triggerShapeMorph(shapeKey, true);
+          }
+        });
+      });
+    }
+
+    // =========================================================================
+    // GENERATOR TEKSTUR PARTIKEL BERCAHAYA (GLOWING SPRITE)
+    // =========================================================================
+    function createGlowTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+
+      const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gradient.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+      gradient.addColorStop(0.22, 'rgba(255, 252, 240, 0.85)');
+      gradient.addColorStop(0.55, 'rgba(200, 220, 255, 0.28)');
+      gradient.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 64, 64);
+
+      const texture = new THREE.CanvasTexture(canvas);
+      return texture;
+    }
+
+    // =========================================================================
+    // GENERATOR 7 FORMASI 20.000 PARTIKEL 3D
+    // =========================================================================
+
+    // 1. Planet Saturnus (8.000 Inti Planet + 12.000 Cincin dengan Celah Cassini)
+    function createSaturnData(N) {
+      const positions = new Float32Array(N * 3);
+      const colors = new Float32Array(N * 3);
+      const coreCount = 8000;
+      const color = new THREE.Color();
+
+      // Bola Inti Planet (8.000 partikel)
+      for (let i = 0; i < coreCount; i++) {
+        const idx = i * 3;
+        const u = Math.random();
+        const v = Math.random();
+        const theta = u * 2.0 * Math.PI;
+        const phi = Math.acos(2.0 * v - 1.0);
+
+        const radius = 5.4 + (Math.random() - 0.5) * 0.25;
+        const x = radius * Math.sin(phi) * Math.cos(theta);
+        // Sedikit pepat di kutub (oblate spheroid khas Saturnus)
+        const y = radius * Math.cos(phi) * 0.89;
+        const z = radius * Math.sin(phi) * Math.sin(theta);
+
+        positions[idx] = x;
+        positions[idx + 1] = y;
+        positions[idx + 2] = z;
+
+        // Pita atmosfer emas, krem, dan cokelat hangat berdasarkan lintang (y)
+        const lat = Math.abs(y) / 5.4;
+        const band = Math.sin(lat * 18.0) * 0.5 + 0.5;
+        if (band > 0.65) {
+          color.setHSL(0.11, 0.78, 0.68); // Emas cerah
+        } else if (band > 0.32) {
+          color.setHSL(0.09, 0.55, 0.78); // Krem hangat
+        } else {
+          color.setHSL(0.07, 0.62, 0.48); // Cokelat karamel
+        }
+
+        colors[idx] = color.r;
+        colors[idx + 1] = color.g;
+        colors[idx + 2] = color.b;
+      }
+
+      // Cincin Konsentris Saturnus (12.000 partikel)
+      for (let i = coreCount; i < N; i++) {
+        const idx = i * 3;
+        const angle = Math.random() * Math.PI * 2;
+        let r;
+        const ringSelector = Math.random();
+
+        // Pembagian Cincin C, Cincin B, Celah Cassini (kosong di r = 10.6 - 11.4), Cincin A
+        if (ringSelector < 0.16) {
+          r = 7.2 + Math.random() * 1.1; // Cincin C (dalam)
+        } else if (ringSelector < 0.66) {
+          r = 8.3 + Math.random() * 2.3; // Cincin B (utama terang)
+        } else {
+          r = 11.45 + Math.random() * 2.35; // Cincin A (luar setelah celah Cassini)
+        }
+
+        const thickness = (Math.random() - 0.5) * 0.14;
+        positions[idx] = Math.cos(angle) * r;
+        positions[idx + 1] = thickness;
+        positions[idx + 2] = Math.sin(angle) * r;
+
+        // Warna biru es, perak, dan ungu lembut
+        const normR = (r - 7.2) / 6.6;
+        if (ringSelector < 0.16) {
+          color.setHSL(0.74, 0.45, 0.62); // Ungu lembut cincin dalam
+        } else if (normR < 0.55) {
+          color.setHSL(0.57, 0.42, 0.84); // Perak kebiruan terang
+        } else {
+          color.setHSL(0.61, 0.68, 0.72); // Biru es kosmik
+        }
+
+        colors[idx] = color.r;
+        colors[idx + 1] = color.g;
+        colors[idx + 2] = color.b;
+      }
+
+      return { positions, colors };
+    }
+
+    // 2. Love 3D Kosmik (Permukaan Volume Hati Parametrik 3D)
+    function createLoveData(N) {
+      const positions = new Float32Array(N * 3);
+      const colors = new Float32Array(N * 3);
+      const color = new THREE.Color();
+
+      for (let i = 0; i < N; i++) {
+        const idx = i * 3;
+        const t = Math.random() * Math.PI * 2;
+        // Distribusi radial agar sebagian padat di kulit & sebagian mengisi volume
+        const shell = Math.pow(Math.random(), 0.35);
+
+        // Kurva jantung klasik
+        const hx = 16 * Math.pow(Math.sin(t), 3);
+        const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+
+        // Ketebalan 3D elipsoidal yang menyempit di tepi
+        const maxZ = Math.sqrt(Math.max(0, 1 - shell * shell)) * 6.5;
+        const hz = (Math.random() * 2 - 1) * maxZ;
+
+        const scale = 0.56 * shell;
+        positions[idx] = hx * scale;
+        positions[idx + 1] = hy * scale + 1.2;
+        positions[idx + 2] = hz * scale;
+
+        // Warna merah ruby, pink neon, magenta, & tepi berkilau emas
+        if (shell > 0.92) {
+          color.setHSL(0.11, 0.92, 0.72); // Kilau tepi emas hangat
+        } else if (shell > 0.65) {
+          color.setHSL(0.95, 0.9, 0.6); // Merah ruby / rose cerah
+        } else {
+          color.setHSL(0.91, 0.85, 0.52); // Magenta-pink inti dalam
+        }
+
+        colors[idx] = color.r;
+        colors[idx + 1] = color.g;
+        colors[idx + 2] = color.b;
+      }
+
+      return { positions, colors };
+    }
+
+    // 3. Galaksi Bima Sakti (Milky Way Barred Spiral Galaxy)
+    function createGalaxyData(N) {
+      const positions = new Float32Array(N * 3);
+      const colors = new Float32Array(N * 3);
+      const color = new THREE.Color();
+
+      const barCount = Math.floor(N * 0.22); // 22% inti batang galaksi
+      const diskCount = Math.floor(N * 0.92); // 70% 4 lengan spiral utama
+
+      for (let i = 0; i < N; i++) {
+        const idx = i * 3;
+
+        if (i < barCount) {
+          // Inti Batang Galaksi (Central Galactic Bar)
+          const t = (Math.random() - 0.5) * 2;
+          const barLen = 4.4;
+          const barWidth = 1.45 * (1 - Math.abs(t) * 0.55);
+          const bx = t * barLen + (Math.random() - 0.5) * 0.6;
+          const bz = (Math.random() - 0.5) * barWidth;
+          const by = (Math.random() - 0.5) * 1.15 * Math.exp(-Math.abs(t) * 1.4);
+
+          // Rotasi batang galaksi ~28 derajat
+          const barAngle = 0.48;
+          positions[idx] = bx * Math.cos(barAngle) - bz * Math.sin(barAngle);
+          positions[idx + 1] = by;
+          positions[idx + 2] = bx * Math.sin(barAngle) + bz * Math.cos(barAngle);
+
+          const coreGlow = 1.0 - Math.abs(t) * 0.45;
+          color.setHSL(0.11, 0.75, 0.65 + coreGlow * 0.28); // Putih-emas hangat
+        } else if (i < diskCount) {
+          // 4 Lengan Spiral Bima Sakti (Perseus, Scutum-Centaurus, Sagittarius, Norma)
+          const armIndex = i % 4;
+          const isMajorArm = armIndex % 2 === 0;
+          const rNorm = Math.pow(Math.random(), 0.78);
+          const radius = 2.2 + rNorm * 12.2;
+
+          const baseArmAngle = (armIndex / 4) * Math.PI * 2;
+          const spiralWind = 2.65 * Math.log(radius / 2.0 + 0.5);
+          const spreadFactor = (isMajorArm ? 0.36 : 0.52) * (0.45 + rNorm * 0.85);
+          const angle = baseArmAngle + spiralWind + (Math.random() - 0.5) * spreadFactor;
+
+          const thickness = (Math.random() - 0.5) * 0.72 * Math.exp(-rNorm * 1.6);
+
+          positions[idx] = Math.cos(angle) * radius;
+          positions[idx + 1] = thickness;
+          positions[idx + 2] = Math.sin(angle) * radius;
+
+          // Gradiasi warna astronomis Bima Sakti: emas dalam -> biru muda bintang muda -> nebula magenta
+          if (rNorm < 0.25) {
+            color.setHSL(0.12, 0.7, 0.72);
+          } else if (Math.random() < 0.14) {
+            color.setHSL(0.9, 0.82, 0.62); // Kantong nebula H-II magenta
+          } else {
+            color.setHSL(0.57 + rNorm * 0.08, 0.78, 0.68); // Bintang biru-cyan terang
+          }
+        } else {
+          // Gugus Bola & Halo Galaksi Bima Sakti
+          const u = Math.random();
+          const v = Math.random();
+          const theta = u * 2.0 * Math.PI;
+          const phi = Math.acos(2.0 * v - 1.0);
+          const radius = 3.0 + Math.pow(Math.random(), 0.65) * 11.5;
+
+          positions[idx] = radius * Math.sin(phi) * Math.cos(theta);
+          positions[idx + 1] = radius * Math.cos(phi) * 0.52;
+          positions[idx + 2] = radius * Math.sin(phi) * Math.sin(theta);
+
+          color.setHSL(0.62, 0.35, 0.55);
+        }
+
+        colors[idx] = color.r;
+        colors[idx + 1] = color.g;
+        colors[idx + 2] = color.b;
+      }
+
+      return { positions, colors };
+    }
+
+    // 4. Bunga Teratai Kosmik 3D (Lotus Flower)
+    function createLotusData(N) {
+      const positions = new Float32Array(N * 3);
+      const colors = new Float32Array(N * 3);
+      const color = new THREE.Color();
+
+      for (let i = 0; i < N; i++) {
+        const idx = i * 3;
+        const layer = Math.floor(Math.random() * 4); // 4 lapis kelopak
+        const petals = 8 + layer * 4;
+        const theta = Math.random() * Math.PI * 2;
+        const u = Math.random();
+
+        const petalWave = Math.abs(Math.cos((petals * theta) / 2));
+        const maxR = (2.6 + layer * 2.4) * (0.42 + 0.58 * Math.pow(petalWave, 0.65));
+        const r = u * maxR;
+
+        // Kelengkungan kelopak mekar ke atas
+        const cupHeight = Math.pow(r / (2.6 + layer * 2.4), 1.8) * (3.6 - layer * 0.55);
+        const y = cupHeight - 1.8 + (layer * 0.25) + (Math.random() - 0.5) * 0.18;
+
+        positions[idx] = Math.cos(theta) * r;
+        positions[idx + 1] = y;
+        positions[idx + 2] = Math.sin(theta) * r;
+
+        if (layer === 0 && r < 2.2) {
+          color.setHSL(0.12, 0.92, 0.68); // Putik emas bercahaya
+        } else {
+          color.setHSL(0.92 - layer * 0.04, 0.82, 0.58 + u * 0.22); // Merah muda - magenta lembut
+        }
+
+        colors[idx] = color.r;
+        colors[idx + 1] = color.g;
+        colors[idx + 2] = color.b;
+      }
+
+      return { positions, colors };
+    }
+
+    // 5. DNA Double Helix
+    function createDnaData(N) {
+      const positions = new Float32Array(N * 3);
+      const colors = new Float32Array(N * 3);
+      const color = new THREE.Color();
+
+      const strandCount = Math.floor(N * 0.76);
+
+      for (let i = 0; i < N; i++) {
+        const idx = i * 3;
+        if (i < strandCount) {
+          // Dua untai tulang punggung heliks
+          const strand = i % 2;
+          const t = (Math.random() - 0.5) * 18.0;
+          const angle = t * 0.68 + strand * Math.PI;
+          const radius = 3.8 + (Math.random() - 0.5) * 0.55;
+
+          positions[idx] = Math.cos(angle) * radius;
+          positions[idx + 1] = t;
+          positions[idx + 2] = Math.sin(angle) * radius;
+
+          if (strand === 0) {
+            color.setHSL(0.46, 0.88, 0.6); // Hijau zamrud / cyan
+          } else {
+            color.setHSL(0.56, 0.9, 0.65); // Biru elektrik
+          }
+        } else {
+          // Anak tangga pasangan basa
+          const rungIndex = Math.floor(Math.random() * 26) - 13;
+          const t = rungIndex * 0.66;
+          const angle = t * 0.68;
+          const lerpPos = (Math.random() - 0.5) * 2; // -1 ke +1
+
+          positions[idx] = Math.cos(angle) * 3.7 * lerpPos;
+          positions[idx + 1] = t + (Math.random() - 0.5) * 0.12;
+          positions[idx + 2] = Math.sin(angle) * 3.7 * lerpPos;
+
+          color.setHSL(lerpPos > 0 ? 0.12 : 0.88, 0.85, 0.66);
+        }
+
+        colors[idx] = color.r;
+        colors[idx + 1] = color.g;
+        colors[idx + 2] = color.b;
+      }
+
+      return { positions, colors };
+    }
+
+    // 6. Simpul Kosmik 3D (Torus Knot 3,4)
+    function createTorusKnotData(N) {
+      const positions = new Float32Array(N * 3);
+      const colors = new Float32Array(N * 3);
+      const color = new THREE.Color();
+
+      const p = 3;
+      const q = 4;
+
+      for (let i = 0; i < N; i++) {
+        const idx = i * 3;
+        const u = Math.random() * Math.PI * 2;
+        const rTube = Math.pow(Math.random(), 0.5) * 1.45;
+        const v = Math.random() * Math.PI * 2;
+
+        const rKnot = 5.4 + 2.3 * Math.cos(q * u);
+        const cx = rKnot * Math.cos(p * u);
+        const cy = 2.8 * Math.sin(q * u);
+        const cz = rKnot * Math.sin(p * u);
+
+        positions[idx] = cx + Math.cos(v) * rTube;
+        positions[idx + 1] = cy + Math.sin(v) * rTube;
+        positions[idx + 2] = cz + Math.sin(u + v) * rTube * 0.6;
+
+        const hue = (u / (Math.PI * 2)) * 0.35 + 0.62; // Gradiasi ungu, violet, biru kosmik
+        color.setHSL(hue % 1.0, 0.85, 0.64);
+
+        colors[idx] = color.r;
+        colors[idx + 1] = color.g;
+        colors[idx + 2] = color.b;
+      }
+
+      return { positions, colors };
+    }
+
+    // 7. Inti Supernova / Singularitas Padat (Saat Tangan Mengepal)
+    function createSupernovaData(N) {
+      const positions = new Float32Array(N * 3);
+      const colors = new Float32Array(N * 3);
+      const color = new THREE.Color();
+
+      for (let i = 0; i < N; i++) {
+        const idx = i * 3;
+        const u = Math.random();
+        const v = Math.random();
+        const theta = u * 2.0 * Math.PI;
+        const phi = Math.acos(2.0 * v - 1.0);
+
+        // Inti sangat padat & berenergi tinggi
+        const radius = Math.pow(Math.random(), 1.8) * 3.1;
+
+        positions[idx] = radius * Math.sin(phi) * Math.cos(theta);
+        positions[idx + 1] = radius * Math.cos(phi);
+        positions[idx + 2] = radius * Math.sin(phi) * Math.sin(theta);
+
+        const heat = 1.0 - radius / 3.1;
+        color.setHSL(0.05 + heat * 0.09, 0.95, 0.55 + heat * 0.4);
+
+        colors[idx] = color.r;
+        colors[idx + 1] = color.g;
+        colors[idx + 2] = color.b;
+      }
+
+      return { positions, colors };
+    }
+
+    // =========================================================================
+    // KONTROL TRANSISI MORPHING & PEMBARUAN HUD
+    // =========================================================================
+    function triggerShapeMorph(newShapeKey, force = false) {
+      if (!shapeDatasets[newShapeKey]) return;
+      if (!force && appState.currentShape === newShapeKey) return;
+
+      const wasSupernova = appState.currentShape === 'supernova' && newShapeKey !== 'supernova';
+
+      appState.previousShape = appState.currentShape;
+      appState.currentShape = newShapeKey;
+      appState.morphProgress = 0.0;
+
+      // Jika melepas kepalan tangan (dari supernova ke bentuk lain), picu ledakan partikel!
+      if (wasSupernova) {
+        appState.explosionEnergy = 1.0;
+      }
+
+      // Simpan posisi & warna saat ini sebagai titik awal morphing
+      sourcePositions.set(currentPositions);
+      sourceColors.set(currentColors);
+
+      // Atur target baru
+      targetPositions.set(shapeDatasets[newShapeKey].positions);
+      targetColors.set(shapeDatasets[newShapeKey].colors);
+
+      updateHudForShape(newShapeKey);
+    }
+
+    function updateHudForShape(shapeKey) {
+      const cfg = SHAPE_CONFIGS[shapeKey] || SHAPE_CONFIGS.saturn;
+      const dot = document.getElementById('mode-indicator-dot');
+      const badge = document.getElementById('gesture-badge-text');
+      const status = document.getElementById('mode-status-text');
+      const sub = document.getElementById('mode-sub-text');
+
+      if (dot) {
+        dot.style.backgroundColor = cfg.dotColor;
+        dot.style.boxShadow = `0 0 14px ${cfg.dotColor}`;
+      }
+      if (badge) {
+        badge.textContent = appState.handDetected
+          ? `GESTUR: ${cfg.gestureBadge}`
+          : `MODE AKTIF: ${cfg.gestureBadge}`;
+      }
+      if (status) {
+        status.textContent = `BENTUK: ${cfg.label}`;
+      }
+      if (sub) {
+        sub.textContent = cfg.subText;
+      }
+
+      // Sorot item legenda yang aktif di pojok kiri atas
+      document.querySelectorAll('[data-guide-shape]').forEach((item) => {
+        if (item.getAttribute('data-guide-shape') === shapeKey) {
+          item.classList.add('active');
+        } else {
+          item.classList.remove('active');
+        }
+      });
+    }
+
+    // =========================================================================
+    // INISIALISASI SCENE 3D THREE.JS
+    // =========================================================================
+    function initThreeScene() {
+      const container = document.getElementById('canvas-container');
+      scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x04040a, 0.0085);
+
+      camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.set(0, 2.2, 26);
+      camera.lookAt(0, 0, 0);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setClearColor(0x04040a, 1);
+      container.appendChild(renderer.domElement);
+
+      // Bangun seluruh dataset 7 bentuk 3D
+      shapeDatasets.saturn = createSaturnData(PARTICLE_COUNT);
+      shapeDatasets.love = createLoveData(PARTICLE_COUNT);
+      shapeDatasets.galaxy = createGalaxyData(PARTICLE_COUNT);
+      shapeDatasets.lotus = createLotusData(PARTICLE_COUNT);
+      shapeDatasets.dna = createDnaData(PARTICLE_COUNT);
+      shapeDatasets.torus = createTorusKnotData(PARTICLE_COUNT);
+      shapeDatasets.supernova = createSupernovaData(PARTICLE_COUNT);
+
+      // Inisialisasi posisi awal ke Saturnus
+      currentPositions.set(shapeDatasets.saturn.positions);
+      currentColors.set(shapeDatasets.saturn.colors);
+      sourcePositions.set(shapeDatasets.saturn.positions);
+      sourceColors.set(shapeDatasets.saturn.colors);
+      targetPositions.set(shapeDatasets.saturn.positions);
+      targetColors.set(shapeDatasets.saturn.colors);
+
+      // Arah acak ledakan partikel saat transisi dari kepalan tangan
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const idx = i * 3;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const speed = 3.5 + Math.random() * 8.5;
+        explosionDirs[idx] = Math.sin(phi) * Math.cos(theta) * speed;
+        explosionDirs[idx + 1] = Math.cos(phi) * speed;
+        explosionDirs[idx + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+      }
+
+      const glowTex = createGlowTexture();
+
+      // Sistem Utama 20.000 Partikel
+      particleGeometry = new THREE.BufferGeometry();
+      particleGeometry.setAttribute('position', new THREE.BufferAttribute(currentPositions, 3));
+      particleGeometry.setAttribute('color', new THREE.BufferAttribute(currentColors, 3));
+
+      particleMaterial = new THREE.PointsMaterial({
+        size: 0.24,
+        map: glowTex,
+        vertexColors: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.92
+      });
+
+      particleSystem = new THREE.Points(particleGeometry, particleMaterial);
+      scene.add(particleSystem);
+
+      // Latar Belakang 2.600 Bintang Redup di Kejauhan
+      const starGeo = new THREE.BufferGeometry();
+      const starPos = new Float32Array(STAR_COUNT * 3);
+      const starCol = new Float32Array(STAR_COUNT * 3);
+      const sColor = new THREE.Color();
+
+      for (let i = 0; i < STAR_COUNT; i++) {
+        const idx = i * 3;
+        const r = 65 + Math.random() * 140;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+
+        starPos[idx] = r * Math.sin(phi) * Math.cos(theta);
+        starPos[idx + 1] = r * Math.cos(phi);
+        starPos[idx + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+        sColor.setHSL(0.58 + (Math.random() - 0.5) * 0.15, 0.35, 0.45 + Math.random() * 0.35);
+        starCol[idx] = sColor.r;
+        starCol[idx + 1] = sColor.g;
+        starCol[idx + 2] = sColor.b;
+      }
+
+      starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+      starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+
+      const starMat = new THREE.PointsMaterial({
+        size: 0.55,
+        map: glowTex,
+        vertexColors: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.65
+      });
+
+      starSystem = new THREE.Points(starGeo, starMat);
+      scene.add(starSystem);
+
+      // Event Resize Window
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // Kontrol Pointer (Mouse/Touch) untuk memutar kamera jika tidak memakai webcam
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        appState.isDragging = true;
+        appState.prevPointerX = e.clientX;
+        appState.prevPointerY = e.clientY;
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!appState.isDragging) return;
+        const dx = e.clientX - appState.prevPointerX;
+        const dy = e.clientY - appState.prevPointerY;
+        appState.prevPointerX = e.clientX;
+        appState.prevPointerY = e.clientY;
+
+        appState.targetRotY += dx * 0.0065;
+        appState.targetRotX = Math.max(-1.35, Math.min(1.35, appState.targetRotX + dy * 0.0065));
+      });
+
+      window.addEventListener('pointerup', () => {
+        appState.isDragging = false;
+      });
+
+      // Pintasan Keyboard Angka 1 - 7
+      window.addEventListener('keydown', (e) => {
+        const keyMap = {
+          '1': 'saturn',
+          '2': 'love',
+          '3': 'galaxy',
+          '4': 'lotus',
+          '5': 'dna',
+          '6': 'torus',
+          '7': 'supernova'
+        };
+        if (keyMap[e.key]) {
+          triggerShapeMorph(keyMap[e.key], true);
+        }
+      });
+    }
+
+    // =========================================================================
+    // DETEKSI GESTUR JARI & ROTASI REAL-TIME (MEDIAPIPE HANDS)
+    // =========================================================================
+    function dist2D(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    function classifyHandGesture(landmarks) {
+      const wrist = landmarks[0];
+      const palmCenter = landmarks[9];
+
+      // Cek masing-masing 4 jari utama apakah terbuka (ujung jari lebih jauh dari pergelangan dibanding sendi PIP)
+      const indexOpen = dist2D(landmarks[8], wrist) > dist2D(landmarks[6], wrist) * 1.12;
+      const middleOpen = dist2D(landmarks[12], wrist) > dist2D(landmarks[10], wrist) * 1.12;
+      const ringOpen = dist2D(landmarks[16], wrist) > dist2D(landmarks[14], wrist) * 1.12;
+      const pinkyOpen = dist2D(landmarks[20], wrist) > dist2D(landmarks[18], wrist) * 1.12;
+
+      // Cek ibu jari terbuka
+      const thumbOpen = dist2D(landmarks[4], landmarks[17]) > dist2D(landmarks[3], landmarks[17]) * 1.15;
+
+      // Rata-rata jarak ujung 4 jari ke pusat telapak tangan (untuk deteksi kepalan tangan yang akurat)
+      const avgTipToPalm = (
+        dist2D(landmarks[8], palmCenter) +
+        dist2D(landmarks[12], palmCenter) +
+        dist2D(landmarks[16], palmCenter) +
+        dist2D(landmarks[20], palmCenter)
+      ) / 4.0;
+
+      const palmScale = dist2D(wrist, palmCenter) || 0.1;
+      const normalizedFistRatio = avgTipToPalm / palmScale;
+
+      // 1. PRIORITAS KEPALAN TANGAN (0 Jari / Mengepal) -> Inti Supernova
+      if (!indexOpen && !middleOpen && !ringOpen && !pinkyOpen && normalizedFistRatio < 0.92) {
+        return 'supernova';
+      }
+
+      // 2. Gestur Metal / Rock (Telunjuk & Kelingking terbuka, Tengah & Manis terlipat) -> Love 3D
+      if (indexOpen && pinkyOpen && !middleOpen && !ringOpen) {
+        return 'love';
+      }
+
+      // 3. Gestur Saranghaeyo / Finger Heart (Ujung Ibu Jari & Telunjuk bersilangan/dekat, jari lain terlipat) -> Love 3D
+      const pinchDist = dist2D(landmarks[4], landmarks[8]) / palmScale;
+      if (pinchDist < 0.36 && !middleOpen && !ringOpen && !pinkyOpen && normalizedFistRatio >= 0.92) {
+        return 'love';
+      }
+
+      // Hitung jumlah jari terbuka dari 4 jari utama
+      const fourFingerCount = [indexOpen, middleOpen, ringOpen, pinkyOpen].filter(Boolean).length;
+
+      // 4. 5 Jari Terbuka -> Planet Saturnus
+      if (fourFingerCount === 4 && thumbOpen) {
+        return 'saturn';
+      }
+
+      // 5. 4 Jari Terbuka -> Simpul Kosmik 3D
+      if (fourFingerCount === 4 && !thumbOpen) {
+        return 'torus';
+      }
+
+      // 6. 3 Jari Terbuka -> DNA Double Helix
+      if (fourFingerCount === 3) {
+        return 'dna';
+      }
+
+      // 7. 2 Jari Terbuka (Peace) -> Bunga Teratai
+      if (fourFingerCount === 2) {
+        return 'lotus';
+      }
+
+      // 8. 1 Jari Terbuka (Telunjuk) -> Galaksi Bima Sakti
+      if (fourFingerCount === 1 && indexOpen) {
+        return 'galaxy';
+      }
+
+      return null;
+    }
+
+    function processHandGesturesAndRotation(landmarks) {
+      // Gunakan landmark #9 (pusat telapak tangan) untuk mengendalikan rotasi 3D secara mulus
+      const palm = landmarks[9];
+
+      // Karena tampilan mirror horizontal, balik sumbu X
+      const normX = (1.0 - palm.x) - 0.5; // -0.5 (kiri) ke +0.5 (kanan)
+      const normY = palm.y - 0.5;         // -0.5 (atas) ke +0.5 (bawah)
+
+      appState.targetRotY = normX * 3.4;
+      appState.targetRotX = Math.max(-1.25, Math.min(1.25, normY * 2.5));
+
+      // Klasifikasi gestur jari untuk mengubah bentuk 3D
+      const detectedShape = classifyHandGesture(landmarks);
+      if (detectedShape) {
+        if (detectedShape === appState.candidateShape) {
+          appState.candidateFrames++;
+          // Stabilizer 11 frame (~0.35 detik) agar bentuk tidak berkedip saat jari bergerak
+          if (appState.candidateFrames >= 11 && appState.currentShape !== detectedShape) {
+            triggerShapeMorph(detectedShape);
+          }
+        } else {
+          appState.candidateShape = detectedShape;
+          appState.candidateFrames = 1;
+        }
+      }
+    }
+
+    // Menggambar kerangka tangan (Hand Skeleton) di preview webcam
+    const HAND_CONNECTIONS = [
+      [0, 1], [1, 2], [2, 3], [3, 4],
+      [0, 5], [5, 6], [6, 7], [7, 8],
+      [5, 9], [9, 10], [10, 11], [11, 12],
+      [9, 13], [13, 14], [14, 15], [15, 16],
+      [13, 17], [17, 18], [18, 19], [19, 20],
+      [0, 17]
+    ];
+
+    function drawHandSkeleton(ctx, landmarks, width, height) {
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+
+      for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
+        const p1 = landmarks[startIdx];
+        const p2 = landmarks[endIdx];
+        ctx.beginPath();
+        ctx.moveTo(p1.x * width, p1.y * height);
+        ctx.lineTo(p2.x * width, p2.y * height);
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < landmarks.length; i++) {
+        const pt = landmarks[i];
+        ctx.beginPath();
+        ctx.arc(pt.x * width, pt.y * height, i === 9 ? 4.5 : 2.6, 0, Math.PI * 2);
+        ctx.fillStyle = i === 9 ? '#fbbf24' : '#f43f5e';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // INISIALISASI MEDIAPIPE HANDS & WEBCAM
+    // =========================================================================
+    async function initHandTracking() {
+      const videoEl = document.getElementById('webcam-video');
+      const canvasEl = document.getElementById('webcam-canvas');
+      const ctx = canvasEl.getContext('2d');
+      const camDot = document.getElementById('cam-status-dot');
+      const camLabel = document.getElementById('cam-status-label');
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Browser tidak mendukung akses webcam.');
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+        audio: false
+      });
+
+      videoEl.srcObject = stream;
+      await videoEl.play();
+
+      canvasEl.width = videoEl.videoWidth || 320;
+      canvasEl.height = videoEl.videoHeight || 240;
+
+      const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${file}`
+      });
+
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.65,
+        minTrackingConfidence: 0.6
+      });
+
+      hands.onResults((results) => {
+        ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+        ctx.drawImage(results.image, 0, 0, canvasEl.width, canvasEl.height);
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+          const landmarks = results.multiHandLandmarks[0];
+          if (!appState.handDetected) {
+            appState.handDetected = true;
+            updateHudForShape(appState.currentShape);
+          }
+          drawHandSkeleton(ctx, landmarks, canvasEl.width, canvasEl.height);
+          processHandGesturesAndRotation(landmarks);
+        } else if (appState.handDetected) {
+          appState.handDetected = false;
+          appState.candidateFrames = 0;
+          const badge = document.getElementById('gesture-badge-text');
+          if (badge) badge.textContent = 'GESTUR: STANDBY (ARAHKAN TANGAN)';
+        }
+      });
+
+      appState.cameraAvailable = true;
+      if (camDot) camDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+      if (camLabel) camLabel.textContent = 'PELACAK AKTIF';
+
+      // Loop pemrosesan frame video secara efisien
+      async function detectFrame() {
+        if (videoEl.readyState >= 2) {
+          await hands.send({ image: videoEl });
+        }
+        requestAnimationFrame(detectFrame);
+      }
+      detectFrame();
+    }
+
+    // =========================================================================
+    // LOOP ANIMASI UTAMA (MORPHING PARTIKEL, DENYUT LOVE & ROTASI)
+    // =========================================================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const elapsed = clock.getElapsedTime();
+      const cfg = SHAPE_CONFIGS[appState.currentShape] || SHAPE_CONFIGS.saturn;
+
+      // Update progres morphing (ease-in-out cubic)
+      if (appState.morphProgress < 1.0) {
+        appState.morphProgress = Math.min(1.0, appState.morphProgress + 0.028);
+      }
+      const t = appState.morphProgress;
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+      // Peluruhan energi ledakan partikel saat membuka kepalan tangan
+      if (appState.explosionEnergy > 0.001) {
+        appState.explosionEnergy *= 0.91;
+      } else {
+        appState.explosionEnergy = 0.0;
+      }
+
+      // Efek denyut jantung lembut khusus pada bentuk Love 3D
+      let pulseScale = 1.0;
+      if (appState.currentShape === 'love') {
+        const beat = Math.pow(Math.sin(elapsed * 3.4), 6) * 0.085;
+        pulseScale = 1.0 + beat;
+      } else if (appState.currentShape === 'supernova') {
+        pulseScale = 0.94 + Math.sin(elapsed * 12.0) * 0.06;
+      }
+
+      const posAttr = particleGeometry.attributes.position;
+      const colAttr = particleGeometry.attributes.color;
+      const posArr = posAttr.array;
+      const colArr = colAttr.array;
+
+      const exp = appState.explosionEnergy;
+
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const idx = i * 3;
+
+        // Interpolasi posisi
+        let px = sourcePositions[idx] + (targetPositions[idx] - sourcePositions[idx]) * ease;
+        let py = sourcePositions[idx + 1] + (targetPositions[idx + 1] - sourcePositions[idx + 1]) * ease;
+        let pz = sourcePositions[idx + 2] + (targetPositions[idx + 2] - sourcePositions[idx + 2]) * ease;
+
+        // Terapkan ledakan sementara jika baru melepas kepalan
+        if (exp > 0) {
+          px += explosionDirs[idx] * exp;
+          py += explosionDirs[idx + 1] * exp;
+          pz += explosionDirs[idx + 2] * exp;
+        }
+
+        // Terapkan skala denyut
+        posArr[idx] = px * pulseScale;
+        posArr[idx + 1] = py * pulseScale;
+        posArr[idx + 2] = pz * pulseScale;
+
+        // Interpolasi warna
+        colArr[idx] = sourceColors[idx] + (targetColors[idx] - sourceColors[idx]) * ease;
+        colArr[idx + 1] = sourceColors[idx + 1] + (targetColors[idx + 1] - sourceColors[idx + 1]) * ease;
+        colArr[idx + 2] = sourceColors[idx + 2] + (targetColors[idx + 2] - sourceColors[idx + 2]) * ease;
+      }
+
+      posAttr.needsUpdate = true;
+      colAttr.needsUpdate = true;
+
+      // Rotasi idle halus + interpolasi lerp dari gerakan tangan
+      appState.autoSpinAngle += cfg.autoSpinSpeed;
+      appState.currentRotX += (appState.targetRotX - appState.currentRotX) * 0.08;
+      appState.currentRotY += (appState.targetRotY - appState.currentRotY) * 0.08;
+
+      particleSystem.rotation.x = appState.currentRotX;
+      particleSystem.rotation.y = appState.currentRotY + appState.autoSpinAngle;
+
+      // Rotasi latar belakang bintang sangat pelan
+      if (starSystem) {
+        starSystem.rotation.y += 0.00025;
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    // =========================================================================
+    // BOOTSTRAP APLIKASI SAAT HALAMAN SELESAI DIMUAT
+    // =========================================================================
+    window.addEventListener('load', async () => {
+      try {
+        setLoadingProgress(25, 'MEMBANGUN KOSMOS', 'Menyusun 20.000 partikel & 7 formasi geometri 3D...');
+        initGuideToggle();
+        initThreeScene();
+        updateHudForShape('saturn');
+
+        setLoadingProgress(65, 'PELACAK GESTUR', 'Menghubungkan webcam & model AI MediaPipe Hands...');
+        try {
+          await initHandTracking();
+          setLoadingProgress(100, 'SIAP', 'Pelacak gestur tangan aktif!');
+        } catch (camErr) {
+          console.warn('Kamera tidak tersedia:', camErr);
+          const camDot = document.getElementById('cam-status-dot');
+          const camLabel = document.getElementById('cam-status-label');
+          if (camDot) camDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+          if (camLabel) camLabel.textContent = 'MODE MOUSE / KLIK';
+
+          setLoadingProgress(100, 'SIAP (MODE MOUSE)', 'Kamera tidak terdeteksi, klik daftar gestur atau drag layar.');
+          showToast('Webcam tidak terdeteksi. Anda tetap dapat mengklik daftar gestur di kiri atas atau menggeser layar dengan mouse.', 'warn');
+        }
+
+        // Mulai render loop
+        animate();
+
+        // Hilangkan layar loading & tampilkan HUD
+        setTimeout(() => {
+          const loadingScreen = document.getElementById('loading-screen');
+          const hudTopLeft = document.getElementById('hud-top-left');
+          const webcamWrapper = document.getElementById('webcam-wrapper');
+
+          if (loadingScreen) {
+            loadingScreen.classList.add('opacity-0', 'pointer-events-none');
+            setTimeout(() => loadingScreen.remove(), 750);
+          }
+          if (hudTopLeft) hudTopLeft.classList.remove('opacity-0');
+          if (webcamWrapper && appState.cameraAvailable) {
+            webcamWrapper.classList.remove('opacity-0');
+          }
+        }, 450);
+      } catch (err) {
+        console.error('Gagal memuat simulasi:', err);
+        setLoadingProgress(100, 'TERJADI KESALAHAN', err.message || 'Gagal memuat komponen 3D.');
+      }
+    });
+  </script>
+</body>
+</html>
